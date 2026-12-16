@@ -10,7 +10,7 @@ class ToDosApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         Timber.plant(Timber.DebugTree())
-        graph = TodoGraph(filesDir)
+        graph = TodoGraph(this)
         Timber.tag("ToDos").i("Приложение запущено")
     }
 }
