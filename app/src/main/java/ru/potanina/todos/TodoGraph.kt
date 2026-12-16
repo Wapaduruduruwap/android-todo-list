@@ -1,13 +1,10 @@
 package ru.potanina.todos
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import ru.potanina.todos.architecture.TodoAction
-import ru.potanina.todos.architecture.TodoStore
-import ru.potanina.todos.architecture.reduceTodo
-import ru.potanina.todos.data.JsonTodoStorage
-import ru.potanina.todos.data.StorageTodoService
+import ru.potanina.todos.data.CachedTodoRepository
+import ru.potanina.todos.data.FileTodoCache
+import ru.potanina.todos.data.LoggingTodoBackend
+import ru.potanina.todos.data.RepositoryTodoService
 import timber.log.Timber
 import todo.model.Importance
 import todo.model.TodoItem
@@ -16,22 +13,23 @@ import java.io.File
 import java.time.Clock
 
 internal class TodoGraph(filesDir: File) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val storage = JsonTodoStorage(
+    private val cache = FileTodoCache(
         FileStorage(Clock.systemUTC()),
         File(filesDir, "tasks.json"),
+        Dispatchers.IO,
         listOf(
             TodoItem(text = "Изучить Android SDK", importance = Importance.HIGH),
             TodoItem(text = "Проверить приложение", importance = Importance.NORMAL)
         )
     )
-    private val service = StorageTodoService(storage, Dispatchers.IO) { error ->
-        Timber.e(error, "Ошибка операции с задачами")
+    private val backend = LoggingTodoBackend(latencyMillis = 650, failEveryUpload = 3) {
+        Timber.tag("TodoBackendStub").d(it)
     }
-
-    val store = TodoStore(service, scope, ::reduceTodo)
-
-    init {
-        store.dispatch(TodoAction.Load)
+    private val repo = CachedTodoRepository(cache, backend) {
+        Timber.tag("TodoBackendStub").w(it, "Не удалось синхронизировать дела")
     }
+    private val logLocalError: (Exception) -> Unit = { Timber.e(it, "Ошибка файлового кэша задач") }
+    private val service = RepositoryTodoService(repo, logLocalError)
+
+    val viewModelFactory = TodoViewModel.Factory(repo, service, logLocalError)
 }

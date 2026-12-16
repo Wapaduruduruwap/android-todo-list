@@ -26,7 +26,8 @@ class TodoReducerTest {
         assertEquals(listOf(original), (pending.state as TodoState.Ready).items)
 
         val changed = original.copy(isDone = true)
-        val saved = reduceTodo(pending.state, TodoAction.Written(2, listOf(changed)))
+        val refreshed = reduceTodo(pending.state, TodoAction.CacheChanged(listOf(changed)))
+        val saved = reduceTodo(refreshed.state, TodoAction.Written(2))
         assertEquals(TodoState.Ready(2, listOf(changed)), saved.state)
         assertNull(saved.effect)
     }
@@ -67,10 +68,11 @@ class TodoReducerTest {
     fun editorTokenIsReturnedOnlyOnSuccessfulWrite() {
         val item = original.copy(text = "Изменённое дело")
         val pending = reduceTodo(TodoState.Ready(1, listOf(original)), TodoAction.Save(item, "editor-a"))
-        val stale = reduceTodo(pending.state, TodoAction.Written(1, listOf(original)))
+        val stale = reduceTodo(pending.state, TodoAction.Written(1))
         assertSame(pending.state, stale.state)
 
-        val result = reduceTodo(pending.state, TodoAction.Written(2, listOf(item)))
+        val refreshed = reduceTodo(pending.state, TodoAction.CacheChanged(listOf(item)))
+        val result = reduceTodo(refreshed.state, TodoAction.Written(2))
         assertEquals(TodoState.Ready(2, listOf(item), write = WriteState.Saved("editor-a")), result.state)
     }
 

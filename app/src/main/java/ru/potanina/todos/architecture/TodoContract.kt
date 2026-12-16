@@ -38,7 +38,8 @@ internal sealed interface TodoAction {
     data class Save(val item: TodoItem, val editorId: String) : TodoAction
     data class Loaded(val requestId: Long, val items: List<TodoItem>) : TodoAction
     data class LoadFailed(val requestId: Long) : TodoAction
-    data class Written(val requestId: Long, val items: List<TodoItem>) : TodoAction
+    data class CacheChanged(val items: List<TodoItem>) : TodoAction
+    data class Written(val requestId: Long) : TodoAction
     data class WriteFailed(val requestId: Long) : TodoAction
 }
 

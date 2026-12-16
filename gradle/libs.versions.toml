@@ -4,12 +4,16 @@ kotlin = "2.1.10"
 activityCompose = "1.10.1"
 composeBom = "2025.02.00"
 navigationCompose = "2.8.7"
+lifecycle = "2.8.7"
 splashscreen = "1.0.1"
 timber = "5.0.1"
 coroutines = "1.7.3"
 junit4 = "4.13.2"
+jsonJvm = "20240303"
 
 [libraries]
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-lifecycle-viewmodel-ktx = { module = "androidx.lifecycle:lifecycle-viewmodel-ktx", version.ref = "lifecycle" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
@@ -20,6 +24,7 @@ timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
 
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 junit4 = { module = "junit:junit", version.ref = "junit4" }
+json-jvm = { module = "org.json:json", version.ref = "jsonJvm" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

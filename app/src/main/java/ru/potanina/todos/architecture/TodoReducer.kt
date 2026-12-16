@@ -25,6 +25,14 @@ internal fun reduceTodo(state: TodoState, action: TodoAction): TodoTransition {
             } else TodoTransition(state)
         }
 
+        is TodoAction.CacheChanged -> {
+            if (ready == null) TodoTransition(state)
+            else TodoTransition(ready.copy(
+                items = action.items.toList(),
+                deleteId = ready.deleteId?.takeIf { id -> action.items.any { it.uid == id } }
+            ))
+        }
+
         is TodoAction.Toggle -> {
             if (ready != null && ready.items.any { it.uid == action.id && it.isDone != action.done }) {
                 startWrite(ready, TodoChange.SetDone(action.id, action.done))
@@ -58,7 +66,7 @@ internal fun reduceTodo(state: TodoState, action: TodoAction): TodoTransition {
                     is TodoChange.Save -> WriteState.Saved(change.editorId)
                     is TodoChange.SetDone, is TodoChange.Delete -> WriteState.Idle
                 }
-                TodoTransition(ready.copy(items = action.items.toList(), write = result))
+                TodoTransition(ready.copy(write = result))
             } else TodoTransition(state)
         }
 
