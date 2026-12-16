@@ -79,7 +79,8 @@ internal fun TodoEditorScreen(
     onBack: () -> Unit,
     onSave: () -> Unit,
     onOpenColorPicker: (Int) -> Unit,
-    error: String? = null
+    error: String? = null,
+    canSave: Boolean = true
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -88,7 +89,7 @@ internal fun TodoEditorScreen(
                 title = if (draft.isNew) "Новое дело" else "Редактирование",
                 onBack = onBack,
                 action = {
-                    TextButton(enabled = draft.text.isNotBlank(), onClick = onSave) {
+                    TextButton(enabled = canSave && draft.text.isNotBlank(), onClick = onSave) {
                         Text("Сохранить")
                     }
                 }
@@ -379,8 +380,3 @@ private fun DoneEditorPreview() {
         )
     }
 }
-
-
-
-
-

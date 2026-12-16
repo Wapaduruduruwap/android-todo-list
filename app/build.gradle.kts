@@ -40,6 +40,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.timber)
+    implementation(libs.kotlinx.coroutines.android)
+    testImplementation(libs.junit4)
 }
-
-

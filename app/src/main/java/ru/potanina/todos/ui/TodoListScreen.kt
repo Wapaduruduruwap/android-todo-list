@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.MaterialTheme
@@ -38,12 +39,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,12 +56,16 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import ru.potanina.todos.architecture.TodoAction
+import ru.potanina.todos.architecture.TodoState
+import ru.potanina.todos.architecture.WriteState
 import todo.model.Importance
 import todo.model.TodoItem
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToInt
 
 internal fun Importance.label(): String = when (this) {
@@ -85,30 +86,26 @@ internal fun taskColor(argb: Int, completed: Boolean): Color =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TodoListScreen(
-    items: List<TodoItem>,
-    error: String?,
+internal fun TodoListScreen(
+    state: TodoState,
+    onAction: (TodoAction) -> Unit,
     onAdd: () -> Unit,
-    onEdit: (TodoItem) -> Unit,
-    onToggle: (TodoItem, Boolean) -> Unit,
-    onDelete: (TodoItem) -> Unit
+    onEdit: (UUID) -> Unit
 ) {
-    var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    val pendingDelete = items.firstOrNull { it.uid.toString() == deleteId }
-
+    val ready = state as? TodoState.Ready
+    val pendingDelete = ready?.let { model -> model.items.firstOrNull { it.uid == model.deleteId } }
     if (pendingDelete != null) {
         AlertDialog(
-            onDismissRequest = { deleteId = null },
+            onDismissRequest = { onAction(TodoAction.CancelDelete) },
             title = { Text("Удалить дело?") },
             text = { Text("Выбранное дело будет удалено из списка.") },
             dismissButton = {
-                TextButton(onClick = { deleteId = null }) { Text("Отмена") }
+                TextButton(onClick = { onAction(TodoAction.CancelDelete) }) { Text("Отмена") }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onDelete(pendingDelete)
-                    deleteId = null
-                }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { onAction(TodoAction.ConfirmDelete) }) {
+                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                }
             }
         )
     }
@@ -126,44 +123,56 @@ fun TodoListScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                text = { Text("Новое дело") },
-                icon = { Text("+", style = MaterialTheme.typography.headlineSmall) },
-                onClick = onAdd,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
+            if (ready != null) {
+                ExtendedFloatingActionButton(
+                    text = { Text("Новое дело") },
+                    icon = { Text("+", style = MaterialTheme.typography.headlineSmall) },
+                    onClick = onAdd,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            }
         }
     ) { padding ->
-        Box(
-            Modifier.fillMaxSize().padding(padding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            LazyColumn(
-                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    Text(
-                        "Выполнено: ${items.count { it.isDone }} из ${items.size}",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+        val content = Modifier.fillMaxSize().padding(padding)
+        when (state) {
+            is TodoState.Loading -> Box(content, contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            is TodoState.LoadFailed -> Box(content, contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Не удалось загрузить задачи", color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { onAction(TodoAction.Load) }) { Text("Повторить") }
                 }
-                if (error != null) {
-                    item { Text(error, color = MaterialTheme.colorScheme.error) }
-                }
-                if (items.isEmpty()) {
-                    item { Text("Пока нет дел. Добавь первое!", style = MaterialTheme.typography.bodyLarge) }
-                }
-                items(items, key = { it.uid.toString() }) { item ->
-                    SwipeTodoRow(
-                        item = item,
-                        onEdit = { onEdit(item) },
-                        onToggle = { onToggle(item, it) },
-                        onDelete = { deleteId = item.uid.toString() }
-                    )
+            }
+            is TodoState.Ready -> Box(content, contentAlignment = Alignment.TopCenter) {
+                LazyColumn(
+                    modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 100.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Text(
+                            "Выполнено: ${state.items.count { it.isDone }} из ${state.items.size}",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    if (state.write is WriteState.Failed) {
+                        item { Text("Не удалось сохранить изменения", color = MaterialTheme.colorScheme.error) }
+                    }
+                    if (state.items.isEmpty()) {
+                        item { Text("Пока нет дел. Добавь первое!", style = MaterialTheme.typography.bodyLarge) }
+                    }
+                    items(state.items, key = { it.uid.toString() }) { item ->
+                        SwipeTodoRow(
+                            item = item,
+                            canModify = state.write !is WriteState.Pending,
+                            onEdit = { onEdit(item.uid) },
+                            onToggle = { onAction(TodoAction.Toggle(item.uid, it)) },
+                            onDelete = { onAction(TodoAction.RequestDelete(item.uid)) }
+                        )
+                    }
                 }
             }
         }
@@ -176,6 +185,7 @@ private enum class RevealState { CLOSED, OPEN }
 @Composable
 private fun SwipeTodoRow(
     item: TodoItem,
+    canModify: Boolean,
     onEdit: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit
@@ -207,7 +217,7 @@ private fun SwipeTodoRow(
             if (dragState.currentValue == RevealState.OPEN) {
                 Box(
                     Modifier.width(actionWidth).fillMaxHeight()
-                        .clickable(role = Role.Button, onClick = onDelete),
+                        .clickable(enabled = canModify, role = Role.Button, onClick = onDelete),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("Удалить", color = Color.White, style = MaterialTheme.typography.labelLarge)
@@ -216,13 +226,14 @@ private fun SwipeTodoRow(
         }
         TodoCard(
             item = item,
+            canModify = canModify,
             modifier = Modifier.offset { IntOffset(dragState.requireOffset().roundToInt(), 0) }
                 .anchoredDraggable(dragState, Orientation.Horizontal)
                 .semantics {
                     customActions = listOf(
                         CustomAccessibilityAction("Удалить дело") {
-                            onDelete()
-                            true
+                            if (canModify) onDelete()
+                            canModify
                         }
                     )
                 },
@@ -241,6 +252,7 @@ private fun SwipeTodoRow(
 @Composable
 private fun TodoCard(
     item: TodoItem,
+    canModify: Boolean,
     modifier: Modifier = Modifier,
     onToggle: (Boolean) -> Unit,
     onClick: () -> Unit
@@ -258,7 +270,7 @@ private fun TodoCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Checkbox(checked = item.isDone, onCheckedChange = onToggle)
+            Checkbox(checked = item.isDone, onCheckedChange = onToggle, enabled = canModify)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     item.text,
@@ -291,16 +303,17 @@ private fun TodoCard(
 private fun TodoListPreview() {
     ToDosTheme {
         TodoListScreen(
-            items = listOf(
-                TodoItem(text = "Учёба", importance = Importance.LOW),
-                TodoItem(text = "Подготовить домашнее задание по Android: настроить переходы между экранами, сохранить черновик при повороте телефона и сделать удаление дела свайпом.", importance = Importance.HIGH),
-                TodoItem(text = "Настроить приложение", importance = Importance.NORMAL, isDone = true)
+            state = TodoState.Ready(
+                requestId = 1,
+                items = listOf(
+                    TodoItem(text = "Учёба", importance = Importance.LOW),
+                    TodoItem(text = "Подготовить домашнее задание по Android: настроить переходы между экранами, сохранить черновик при повороте телефона и сделать удаление дела свайпом.", importance = Importance.HIGH),
+                    TodoItem(text = "Настроить приложение", importance = Importance.NORMAL, isDone = true)
+                )
             ),
-            error = null,
+            onAction = {},
             onAdd = {},
-            onEdit = {},
-            onToggle = { _, _ -> },
-            onDelete = {}
+            onEdit = {}
         )
     }
 }

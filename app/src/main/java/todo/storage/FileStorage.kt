@@ -22,7 +22,7 @@ sealed interface LoadResult {
     data class Failure(val reason: String) : LoadResult
 }
 
-class FileStorage(private val clock: Clock = Clock.systemUTC()) {
+class FileStorage(private val clock: Clock) {
     private val tasks = linkedMapOf<UUID, TodoItem>()
 
     val items: List<TodoItem>
