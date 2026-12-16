@@ -1,7 +1,7 @@
 .gradle/
 .idea/
-build/
-out/
-*.iml
-tasks.json
+**/build/
 local.properties
+*.iml
+*.apk
+*.aab

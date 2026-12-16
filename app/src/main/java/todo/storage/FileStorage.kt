@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
+import timber.log.Timber
 import todo.model.TodoItem
 import todo.serialization.json
 import todo.serialization.parse
@@ -33,13 +34,17 @@ class FileStorage(private val clock: Clock = Clock.systemUTC()) {
     // Повторный uid означает обновление уже существующей записи.
     fun add(item: TodoItem) {
         removeExpired()
+        val existed = tasks.containsKey(item.uid)
         tasks[item.uid] = item
+        Timber.tag("FileStorage").d(if (existed) "update: existing task" else "add: new task")
         removeExpired()
     }
 
     fun remove(uid: UUID): Boolean {
         removeExpired()
-        return tasks.remove(uid) != null
+        val removed = tasks.remove(uid) != null
+        Timber.tag("FileStorage").d("remove: found=%b", removed)
+        return removed
     }
 
     fun removeExpired(): Int {
@@ -47,12 +52,25 @@ class FileStorage(private val clock: Clock = Clock.systemUTC()) {
         val before = tasks.size
         // После дедлайна исчезают как выполненные, так и невыполненные задачи.
         tasks.entries.removeAll { (_, item) -> item.deadline?.let { it <= now } == true }
-        return before - tasks.size
+        val removed = before - tasks.size
+        if (removed > 0) Timber.tag("FileStorage").i("expired: %d tasks removed", removed)
+        return removed
     }
 
     @Throws(IOException::class)
     fun save(file: File) {
         removeExpired()
+        Timber.tag("FileStorage").i("save: start, %d items", tasks.size)
+        try {
+            writeTasks(file)
+            Timber.tag("FileStorage").i("save: done, %d bytes", file.length())
+        } catch (e: IOException) {
+            Timber.tag("FileStorage").e(e, "save: failed")
+            throw e
+        }
+    }
+
+    private fun writeTasks(file: File) {
         val array = JSONArray()
         tasks.values.forEach { array.put(it.json) }
         val target = file.absoluteFile.toPath()
@@ -72,21 +90,25 @@ class FileStorage(private val clock: Clock = Clock.systemUTC()) {
     }
 
     fun load(file: File): LoadResult {
+        Timber.tag("FileStorage").i("load: start")
         if (!file.exists()) {
             tasks.clear()
+            Timber.tag("FileStorage").w("load: file does not exist, returning empty list")
             return LoadResult.Success(loaded = 0, skipped = 0, expired = 0)
         }
 
         val array = try {
             val tokener = JSONTokener(file.readText(Charsets.UTF_8))
             val parsed = tokener.nextValue() as? JSONArray
-                ?: return LoadResult.Failure("Ожидался JSON-массив задач")
-            if (tokener.nextClean() != '\u0000') return LoadResult.Failure("Лишние данные после массива")
+                ?: return failure("Ожидался JSON-массив задач")
+            if (tokener.nextClean() != '\u0000') return failure("Лишние данные после массива")
             parsed
         } catch (e: IOException) {
-            return LoadResult.Failure("Ошибка чтения файла: ${e.message}")
+            Timber.tag("FileStorage").e(e, "load: read failed")
+            return failure("Ошибка чтения файла: ${e.message}")
         } catch (e: JSONException) {
-            return LoadResult.Failure("Некорректный JSON: ${e.message}")
+            Timber.tag("FileStorage").e(e, "load: malformed JSON")
+            return failure("Некорректный JSON: ${e.message}")
         }
 
         // Сначала собираем новый список; при повреждении всего файла старые данные остаются.
@@ -104,6 +126,12 @@ class FileStorage(private val clock: Clock = Clock.systemUTC()) {
         tasks.clear()
         tasks.putAll(loaded)
         val expired = removeExpired()
+        Timber.tag("FileStorage").i("load: %d restored, %d skipped, %d expired", tasks.size, skipped, expired)
         return LoadResult.Success(tasks.size, skipped, expired)
+    }
+
+    private fun failure(reason: String): LoadResult.Failure {
+        Timber.tag("FileStorage").e("load: %s", reason)
+        return LoadResult.Failure(reason)
     }
 }
