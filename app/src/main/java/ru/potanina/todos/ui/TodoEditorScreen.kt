@@ -1,7 +1,6 @@
 package ru.potanina.todos.ui
 
 import android.app.DatePickerDialog
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -40,10 +38,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,7 +47,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -65,7 +58,6 @@ import todo.model.TodoItem
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.UUID
 
 private data class Swatch(val name: String, val argb: Int)
 
@@ -78,66 +70,25 @@ private val swatches = listOf(
     Swatch("Шалфейный", 0xFFC7E3C9.toInt())
 )
 
+internal fun isPresetColor(argb: Int): Boolean = swatches.any { it.argb == argb }
+
 @Composable
-fun TodoEditorScreen(
-    initialItem: TodoItem?,
+internal fun TodoEditorScreen(
+    draft: TodoEditorDraft,
+    onChange: (TodoEditorDraft) -> Unit,
     onBack: () -> Unit,
-    onSave: (TodoItem) -> Unit,
+    onSave: () -> Unit,
+    onOpenColorPicker: (Int) -> Unit,
     error: String? = null
 ) {
-    val uid by rememberSaveable { mutableStateOf(initialItem?.uid?.toString() ?: UUID.randomUUID().toString()) }
-    var text by rememberSaveable { mutableStateOf(initialItem?.text ?: "") }
-    var importance by rememberSaveable { mutableStateOf(initialItem?.importance?.name ?: Importance.NORMAL.name) }
-    var deadlineMillis by rememberSaveable { mutableStateOf(initialItem?.deadline?.toEpochMilli()) }
-    var isDone by rememberSaveable { mutableStateOf(initialItem?.isDone ?: false) }
-    var color by rememberSaveable { mutableStateOf(initialItem?.color?.argb?.toInt() ?: 0xFFFFFFFF.toInt()) }
-    var customColor by rememberSaveable {
-        mutableStateOf(initialItem?.color?.argb?.toInt()?.takeIf { value ->
-            swatches.none { it.argb == value }
-        })
-    }
-    var customSelected by rememberSaveable { mutableStateOf(customColor != null) }
-    var pickerOpen by rememberSaveable { mutableStateOf(false) }
-
-    if (!LocalInspectionMode.current) {
-        BackHandler { if (pickerOpen) pickerOpen = false else onBack() }
-    }
-    if (pickerOpen) {
-        ColorPickerScreen(
-            initialColor = customColor ?: color,
-            onCancel = { pickerOpen = false },
-            onConfirm = {
-                customColor = it
-                color = it
-                customSelected = true
-                pickerOpen = false
-            }
-        )
-        return
-    }
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             ScreenTopBar(
-                title = if (initialItem == null) "Новое дело" else "Редактирование",
+                title = if (draft.isNew) "Новое дело" else "Редактирование",
                 onBack = onBack,
                 action = {
-                    TextButton(
-                        enabled = text.isNotBlank(),
-                        onClick = {
-                            onSave(
-                                TodoItem(
-                                    uid = UUID.fromString(uid),
-                                    text = text.trim(),
-                                    importance = Importance.valueOf(importance),
-                                    color = todo.model.Color(color.toUInt()),
-                                    deadline = deadlineMillis?.let { Instant.ofEpochMilli(it) },
-                                    isDone = isDone
-                                )
-                            )
-                        }
-                    ) {
+                    TextButton(enabled = draft.text.isNotBlank(), onClick = onSave) {
                         Text("Сохранить")
                     }
                 }
@@ -156,29 +107,34 @@ fun TodoEditorScreen(
             ) {
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
 
-                TaskTextSection(text, onTextChange = { text = it }, color = color, isDone = isDone)
+                TaskTextSection(
+                    draft.text,
+                    onTextChange = { onChange(draft.copy(text = it)) },
+                    color = draft.colorArgb,
+                    isDone = draft.isDone
+                )
 
                 EditorSection {
                     DeadlineSection(
-                        deadline = deadlineMillis?.let { Instant.ofEpochMilli(it) },
-                        onChange = { deadlineMillis = it?.toEpochMilli() }
+                        deadline = draft.deadline,
+                        onChange = { onChange(draft.copy(deadline = it)) }
                     )
-                    CompletionSection(isDone) { isDone = it }
+                    CompletionSection(draft.isDone) { onChange(draft.copy(isDone = it)) }
                 }
 
                 EditorSection {
                     ColorSection(
-                        chosenColor = color,
-                        customColor = customColor,
-                        customSelected = customSelected,
-                        onColorSelected = { color = it; customSelected = false },
-                        onCustomSelected = { color = it; customSelected = true },
-                        onCustom = { pickerOpen = true }
+                        chosenColor = draft.colorArgb,
+                        customColor = draft.customColor,
+                        customSelected = draft.customSelected,
+                        onColorSelected = { onChange(draft.copy(colorArgb = it, customSelected = false)) },
+                        onCustomSelected = { onChange(draft.copy(colorArgb = it, customSelected = true)) },
+                        onCustom = { onOpenColorPicker(draft.customColor ?: draft.colorArgb) }
                     )
                 }
 
                 EditorSection {
-                    ImportanceSection(Importance.valueOf(importance)) { importance = it.name }
+                    ImportanceSection(draft.importance) { onChange(draft.copy(importance = it)) }
                 }
             }
         }
@@ -401,8 +357,8 @@ private fun ImportanceSection(importance: Importance, onChange: (Importance) -> 
 private fun TodoEditorPreview() {
     ToDosTheme {
         TodoEditorScreen(
-            initialItem = TodoItem(text = "Подготовить домашнее задание по Android", importance = Importance.HIGH),
-            onBack = {}, onSave = {}
+            draft = TodoEditorDraft.from(TodoItem(text = "Подготовить домашнее задание по Android", importance = Importance.HIGH)),
+            onChange = {}, onBack = {}, onSave = {}, onOpenColorPicker = {}
         )
     }
 }
@@ -410,7 +366,7 @@ private fun TodoEditorPreview() {
 @Preview(name = "Пустое дело", widthDp = 360, heightDp = 720, showBackground = true)
 @Composable
 private fun EmptyEditorPreview() {
-    ToDosTheme { TodoEditorScreen(initialItem = null, onBack = {}, onSave = {}) }
+    ToDosTheme { TodoEditorScreen(draft = TodoEditorDraft.from(null), onChange = {}, onBack = {}, onSave = {}, onOpenColorPicker = {}) }
 }
 
 @Preview(name = "Выполненное дело", widthDp = 393, heightDp = 852, showBackground = true)
@@ -418,11 +374,12 @@ private fun EmptyEditorPreview() {
 private fun DoneEditorPreview() {
     ToDosTheme {
         TodoEditorScreen(
-            initialItem = TodoItem(text = "Изучить Jetpack Compose", importance = Importance.NORMAL, isDone = true),
-            onBack = {}, onSave = {}
+            draft = TodoEditorDraft.from(TodoItem(text = "Изучить Jetpack Compose", importance = Importance.NORMAL, isDone = true)),
+            onChange = {}, onBack = {}, onSave = {}, onOpenColorPicker = {}
         )
     }
 }
+
 
 
 
