@@ -3,8 +3,6 @@ package ru.potanina.todos.data
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -35,7 +33,6 @@ internal class CachedTodoRepository(
     private val logSyncError: (IOException) -> Unit
 ) : TodoRepository {
     private val local = Mutex()
-    private val snapshot = MutableStateFlow<List<TodoItem>?>(null)
     private val notices = Channel<SyncFailure>(Channel.BUFFERED)
     private val writes = Channel<RemoteWrite>(Channel.UNLIMITED)
     private val dirty = initialDirty.associateWithTo(mutableMapOf()) { 0L }
@@ -53,6 +50,8 @@ internal class CachedTodoRepository(
                         local.withLock {
                             if (dirty[write.id] == write.change) {
                                 dirty.remove(write.id)
+                                // A GET started while the item was dirty can still contain the old value.
+                                localRevision++
                                 saveDirtyIds(dirty.keys.toSet())
                             }
                         }
@@ -64,16 +63,16 @@ internal class CachedTodoRepository(
         }
     }
 
-    override fun observeTodos(): Flow<List<TodoItem>> = snapshot.filterNotNull()
+    override fun observeTodos(): Flow<List<TodoItem>> = cache.observeAll()
     override val events = notices.receiveAsFlow()
 
-    override suspend fun loadFromCache(): List<TodoItem> = local.withLock { publish(cache.readAll()) }
+    override suspend fun loadFromCache(): List<TodoItem> = local.withLock { cache.readAll() }
 
     override suspend fun getTodo(uid: UUID): TodoItem? = local.withLock { cache.get(uid) }
 
     override suspend fun save(item: TodoItem) {
         local.withLock {
-            publish(cache.save(item))
+            cache.save(item)
             enqueue(item.uid, item)
         }
     }
@@ -83,7 +82,7 @@ internal class CachedTodoRepository(
             val old = cache.get(uid) ?: return@withLock
             if (old.isDone != done) {
                 val item = old.copy(isDone = done)
-                publish(cache.save(item))
+                cache.save(item)
                 enqueue(uid, item)
             }
         }
@@ -91,7 +90,7 @@ internal class CachedTodoRepository(
 
     override suspend fun delete(uid: UUID) {
         local.withLock {
-            publish(cache.delete(uid))
+            cache.delete(uid)
             enqueue(uid, null)
         }
     }
@@ -106,25 +105,22 @@ internal class CachedTodoRepository(
             return
         }
         local.withLock {
-            // Поздний GET не перезаписывает правки, сделанные во время его выполнения.
             if (id != refreshId || localRevision != startedAt) return@withLock
-            val current = snapshot.value ?: cache.readAll()
+            val current = cache.readAll()
             val merged = current.associateByTo(linkedMapOf()) { it.uid }
+            val remoteIds = incoming.mapTo(mutableSetOf()) { it.uid }
+            merged.keys.retainAll(remoteIds + dirty.keys)
             incoming.filterNot { it.uid in dirty }.forEach { merged[it.uid] = it }
             val next = merged.values.toList()
-            if (next != current) publish(cache.replaceAll(next))
+            if (next != current) cache.replaceAll(next)
         }
     }
 
     private fun enqueue(id: UUID, item: TodoItem?) {
-        dirty[id] = localRevision
+        val change = ++localRevision
+        dirty[id] = change
         saveDirtyIds(dirty.keys.toSet())
-        if (backend != null) writes.trySend(RemoteWrite(id, item, localRevision))
-    }
-
-    private fun publish(items: List<TodoItem>): List<TodoItem> = items.toList().also {
-        localRevision++
-        snapshot.value = it
+        if (backend != null) writes.trySend(RemoteWrite(id, item, change))
     }
 
     private fun report(operation: SyncFailure, error: IOException) {
