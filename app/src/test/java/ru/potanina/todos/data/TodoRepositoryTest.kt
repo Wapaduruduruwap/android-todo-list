@@ -126,6 +126,51 @@ class TodoRepositoryTest {
         assertEquals(listOf(clean.copy(isDone = true), edited, newRemote), cache(file()).readAll())
     }
 
+    @Test fun successfulFullFetchRemovesCleanTaskAfterRestart() = runBlocking {
+        val missing = task("Removed on server")
+        val pending = task("Offline edit")
+        cache(file()).replaceAll(listOf(missing, pending))
+        val repository = CachedTodoRepository(
+            cache(file()), FakeBackend(), worker, initialDirty = setOf(pending.uid)
+        ) {}
+
+        repository.refreshFromBackend()
+
+        assertEquals(listOf(pending), repository.observeTodos().first())
+        assertNull(repository.getTodo(missing.uid))
+    }
+
+    @Test fun acknowledgementInvalidatesGetThatStartedBeforeIt() = runBlocking {
+        withTimeout(5_000) {
+            val allowSave = CompletableDeferred<Unit>()
+            val fetchStarted = CompletableDeferred<Unit>()
+            val response = CompletableDeferred<List<TodoItem>>()
+            val acknowledged = CompletableDeferred<Unit>()
+            val original = task("A")
+            val revised = original.copy(text = "B")
+            val backend = object : FakeBackend() {
+                override suspend fun save(item: TodoItem) = allowSave.await()
+                override suspend fun fetch(): List<TodoItem> {
+                    fetchStarted.complete(Unit)
+                    return response.await()
+                }
+            }
+            val repository = CachedTodoRepository(
+                cache(file()), backend, worker,
+                saveDirtyIds = { if (it.isEmpty()) acknowledged.complete(Unit) }
+            ) {}
+            repository.save(revised)
+            val refresh = launch { repository.refreshFromBackend() }
+            fetchStarted.await()
+            allowSave.complete(Unit)
+            acknowledged.await()
+            response.complete(listOf(original))
+            refresh.join()
+
+            assertEquals(revised, repository.getTodo(revised.uid))
+        }
+    }
+
     private open class FakeBackend : TodoBackend {
         override suspend fun fetch(): List<TodoItem> = emptyList()
         override suspend fun save(item: TodoItem) = Unit

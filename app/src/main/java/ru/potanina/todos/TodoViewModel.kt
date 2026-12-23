@@ -3,7 +3,11 @@ package ru.potanina.todos
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ru.potanina.todos.architecture.TodoAction
 import ru.potanina.todos.architecture.TodoService
@@ -24,7 +28,17 @@ internal class TodoViewModel(
 
     init {
         viewModelScope.launch {
-            repository.observeTodos().collect { dispatch(TodoAction.CacheChanged(it)) }
+            state.map { it is TodoState.Ready }.distinctUntilChanged().collectLatest { ready ->
+                if (ready) {
+                    repository.observeTodos().catch { error ->
+                        when (error) {
+                            is IOException -> logError(error)
+                            is SecurityException -> logError(error)
+                            else -> throw error
+                        }
+                    }.collect { dispatch(TodoAction.CacheChanged(it)) }
+                }
+            }
         }
         dispatch(TodoAction.Load)
         viewModelScope.launch {
